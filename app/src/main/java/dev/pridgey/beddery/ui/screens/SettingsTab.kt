@@ -33,6 +33,15 @@ import dev.pridgey.beddery.data.NotificationsMode
 import dev.pridgey.beddery.data.ShuffleMode
 import dev.pridgey.beddery.notifications.NotificationStore
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -130,6 +139,27 @@ fun SettingsScreen(settings: AppSettings, viewModel: MainViewModel, onBack: () -
 
 @Composable
 private fun SettingsTab(settings: AppSettings, viewModel: MainViewModel, padding: PaddingValues, onOpenGallery: () -> Unit) {
+    if (isWideLayout()) {
+        // Two columns of sections, so a wide screen isn't one long stretched list.
+        val bars = WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Horizontal)
+        LazyVerticalStaggeredGrid(
+            columns = StaggeredGridCells.Fixed(2),
+            contentPadding = padding + PaddingValues(start = 8.dp, end = 8.dp, bottom = 24.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.windowInsetsPadding(bars),
+        ) {
+            // Each section is a header plus a group; unlike LazyColumn, the grid stacks an item's
+            // pieces on top of each other, so give each one a Column.
+            item { Column { LaunchSection(settings, viewModel) } }
+            item { Column { ShownSection(settings, viewModel, onOpenGallery) } }
+            item { Column { LookSection(settings, viewModel) } }
+            item { Column { WhileShowingSection(settings, viewModel) } }
+            item { Column { NotificationsSection(settings, viewModel) } }
+            item { Column { NightSection(settings, viewModel) } }
+            item { Column { AboutSection() } }
+        }
+        return
+    }
     LazyColumn(contentPadding = padding + PaddingValues(bottom = 24.dp)) {
         item { LaunchSection(settings, viewModel) }
         item { ShownSection(settings, viewModel, onOpenGallery) }

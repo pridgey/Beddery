@@ -15,12 +15,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import dev.pridgey.beddery.ui.screens.HomeScreen
+import dev.pridgey.beddery.ui.screens.isWideLayout
 import dev.pridgey.beddery.ui.screens.SettingsScreen
 import dev.pridgey.beddery.ui.screens.SaverDetailScreen
 import dev.pridgey.beddery.ui.theme.BedderyTheme
@@ -39,6 +43,9 @@ class MainActivity : ComponentActivity() {
                     if (s != null) {
                         LaunchedEffect(s.standbyEnabled) { viewModel.ensureStandbyRunning(s) }
                         val nav = rememberNavController()
+                        // The screensaver open in the home screen's side pane, when the window is wide.
+                        var paneSaver by rememberSaveable { mutableStateOf<String?>(null) }
+                        val wide = isWideLayout()
                         NavHost(
                             navController = nav,
                             startDestination = "home",
@@ -51,6 +58,8 @@ class MainActivity : ComponentActivity() {
                                 HomeScreen(
                                     settings = s,
                                     viewModel = viewModel,
+                                    paneSaverId = paneSaver,
+                                    onPaneSaver = { paneSaver = it },
                                     onOpenSaver = { id -> nav.navigate("saver/$id") },
                                     onOpenSettings = { nav.navigate("settings") },
                                 )
@@ -59,8 +68,16 @@ class MainActivity : ComponentActivity() {
                                 SettingsScreen(settings = s, viewModel = viewModel, onBack = { nav.popBackStack() })
                             }
                             composable("saver/{id}") { entry ->
+                                val id = entry.arguments?.getString("id").orEmpty()
+                                // Unfolded or rotated wide: the screensaver moves into the home screen's pane.
+                                LaunchedEffect(wide) {
+                                    if (wide) {
+                                        paneSaver = id
+                                        nav.popBackStack("home", inclusive = false)
+                                    }
+                                }
                                 SaverDetailScreen(
-                                    saverId = entry.arguments?.getString("id").orEmpty(),
+                                    saverId = id,
                                     settings = s,
                                     viewModel = viewModel,
                                     onBack = { nav.popBackStack() },

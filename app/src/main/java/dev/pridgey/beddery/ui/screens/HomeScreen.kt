@@ -2,6 +2,21 @@ package dev.pridgey.beddery.ui.screens
 
 import android.app.ActivityManager
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Surface
+import androidx.compose.ui.semantics.selected
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -106,12 +121,126 @@ import kotlinx.coroutines.launch
 /** How long the gallery must sit still before thumbnails are drawn again. */
 private const val STILL_SETTLE_MS = 450L
 
-/** The gallery fills the screen; a sheet peeks up from the bottom with tonight's pick and setup. */
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * The gallery fills the screen; a sheet peeks up from the bottom with tonight's pick and setup.
+ * When the window is wide ([isWideLayout]), a pane on the right holds tonight's pick instead, and a
+ * tapped screensaver opens in that pane ([paneSaverId]) rather than on its own page.
+ */
 @Composable
-fun HomeScreen(settings: AppSettings, viewModel: MainViewModel, onOpenSaver: (String) -> Unit, onOpenSettings: () -> Unit) {
+fun HomeScreen(
+    settings: AppSettings,
+    viewModel: MainViewModel,
+    paneSaverId: String?,
+    onPaneSaver: (String?) -> Unit,
+    onOpenSaver: (String) -> Unit,
+    onOpenSettings: () -> Unit,
+) {
     val context = LocalContext.current
     LaunchedEffect(Unit) { checkForUpdatesIfDue(context) }
+    val previewContext = rememberSaverContext(settings, preview = true)
+    // Two pictures at once fills the screen about twice as fast; low-memory phones stay at one.
+    val stills = remember {
+        val lowRam = context.getSystemService(ActivityManager::class.java)?.isLowRamDevice ?: true
+        StillScheduler(parallel = if (lowRam) 1 else 2)
+    }
+    val onPreview = {
+        if (!settings.previewTipSeen) viewModel.update { it.copy(previewTipSeen = true) }
+        context.startActivity(StandbyActivity.intent(context, preview = true))
+    }
+    val wide = isWideLayout()
+    // Folded or rotated narrow with a screensaver open in the pane: carry on with it on its own page.
+    LaunchedEffect(wide, paneSaverId) {
+        if (!wide && paneSaverId != null) {
+            onOpenSaver(paneSaverId)
+            onPaneSaver(null)
+        }
+    }
+    CompositionLocalProvider(LocalStillScheduler provides stills) {
+        if (wide) {
+            WideHome(settings, viewModel, previewContext, stills, paneSaverId, onPaneSaver, onPreview, onOpenSettings)
+        } else {
+            NarrowHome(settings, viewModel, previewContext, stills, onOpenSaver, onPreview, onOpenSettings)
+        }
+    }
+}
+
+/** Width of the right-hand pane on wide screens. */
+private val PANE_WIDTH = 360.dp
+
+@Composable
+private fun WideHome(
+    settings: AppSettings,
+    viewModel: MainViewModel,
+    previewContext: SaverContext,
+    stills: StillScheduler,
+    paneSaverId: String?,
+    onPaneSaver: (String?) -> Unit,
+    onPreview: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    val paneSaver = paneSaverId?.let { Savers.findOrNull(it) }
+    BackHandler(enabled = paneSaver != null) { onPaneSaver(null) }
+    val bars = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+    Row(Modifier.fillMaxSize().windowInsetsPadding(bars.only(WindowInsetsSides.Start))) {
+        Box(Modifier.weight(1f)) {
+            GalleryGrid(
+                settings, onOpenSaver = { onPaneSaver(it) }, previewContext, stills,
+                bottom = bars.asPaddingValues().calculateBottomPadding(),
+                selectedId = paneSaver?.id,
+                onToggleSize = { viewModel.update { it.copy(galleryDense = !it.galleryDense) } },
+            )
+        }
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = RoundedCornerShape(28.dp),
+            modifier = Modifier
+                .width(PANE_WIDTH)
+                .fillMaxHeight()
+                .windowInsetsPadding(bars.only(WindowInsetsSides.Vertical + WindowInsetsSides.End))
+                .padding(top = 12.dp, end = 12.dp, bottom = 12.dp),
+        ) {
+            AnimatedContent(paneSaver, label = "pane") { saver ->
+                if (saver == null) {
+                    TonightSheet(
+                        settings, viewModel, previewContext, inPane = true,
+                        onToggle = {}, onPreview = onPreview, onOpenSettings = onOpenSettings, onCollapse = {},
+                    )
+                } else {
+                    Column {
+                        Row(
+                            Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                saverName(saver), style = MaterialTheme.typography.titleLarge, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                            )
+                            IconButton(onClick = { onPaneSaver(null) }) {
+                                Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.action_close))
+                            }
+                        }
+                        SaverDetailBody(
+                            saver, settings, viewModel, onOpenSaver = { onPaneSaver(it) },
+                            Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(top = 8.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun NarrowHome(
+    settings: AppSettings,
+    viewModel: MainViewModel,
+    previewContext: SaverContext,
+    stills: StillScheduler,
+    onOpenSaver: (String) -> Unit,
+    onPreview: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
     val scope = rememberCoroutineScope()
     val sheet = rememberBottomSheetScaffoldState()
     val expanded = sheet.bottomSheetState.targetValue == SheetValue.Expanded
@@ -119,53 +248,42 @@ fun HomeScreen(settings: AppSettings, viewModel: MainViewModel, onOpenSaver: (St
         scope.launch { if (expanded) sheet.bottomSheetState.partialExpand() else sheet.bottomSheetState.expand() }
     }
     BackHandler(enabled = expanded) { scope.launch { sheet.bottomSheetState.partialExpand() } }
-    val previewContext = rememberSaverContext(settings, preview = true)
-    // Two pictures at once fills the screen about twice as fast; low-memory phones stay at one.
-    val stills = remember {
-        val lowRam = context.getSystemService(ActivityManager::class.java)?.isLowRamDevice ?: true
-        StillScheduler(parallel = if (lowRam) 1 else 2)
-    }
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    CompositionLocalProvider(LocalStillScheduler provides stills) {
-        BottomSheetScaffold(
-            scaffoldState = sheet,
-            sheetPeekHeight = SHEET_PEEK + navBottom,
-            sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-            sheetContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            sheetShadowElevation = 8.dp,
-            sheetDragHandle = {
-                Box(
-                    Modifier
-                        .padding(top = 10.dp, bottom = 6.dp)
-                        .size(width = 32.dp, height = 4.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.outline),
-                )
-            },
-            sheetContent = {
-                // Stop the open sheet just under the status bar instead of sliding beneath it.
-                val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-                BoxWithConstraints {
-                    Box(Modifier.heightIn(max = maxHeight - statusTop - 32.dp)) {
-                        TonightSheet(
-                            settings, viewModel, previewContext,
-                            onToggle = toggle,
-                            onPreview = {
-                                if (!settings.previewTipSeen) viewModel.update { it.copy(previewTipSeen = true) }
-                                context.startActivity(StandbyActivity.intent(context, preview = true))
-                            },
-                            onOpenSettings = onOpenSettings,
-                            onCollapse = { scope.launch { sheet.bottomSheetState.partialExpand() } },
-                        )
-                    }
-                }
-            },
-        ) { padding ->
-            GalleryGrid(
-                settings, onOpenSaver, previewContext, stills, bottom = padding.calculateBottomPadding(),
-                onToggleSize = { viewModel.update { it.copy(galleryDense = !it.galleryDense) } },
+    BottomSheetScaffold(
+        scaffoldState = sheet,
+        sheetPeekHeight = SHEET_PEEK + navBottom,
+        sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        sheetContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        sheetShadowElevation = 8.dp,
+        sheetDragHandle = {
+            Box(
+                Modifier
+                    .padding(top = 10.dp, bottom = 6.dp)
+                    .size(width = 32.dp, height = 4.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.outline),
             )
-        }
+        },
+        sheetContent = {
+            // Stop the open sheet just under the status bar instead of sliding beneath it.
+            val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+            BoxWithConstraints {
+                Box(Modifier.heightIn(max = maxHeight - statusTop - 32.dp)) {
+                    TonightSheet(
+                        settings, viewModel, previewContext,
+                        onToggle = toggle,
+                        onPreview = onPreview,
+                        onOpenSettings = onOpenSettings,
+                        onCollapse = { scope.launch { sheet.bottomSheetState.partialExpand() } },
+                    )
+                }
+            }
+        },
+    ) { padding ->
+        GalleryGrid(
+            settings, onOpenSaver, previewContext, stills, bottom = padding.calculateBottomPadding(),
+            onToggleSize = { viewModel.update { it.copy(galleryDense = !it.galleryDense) } },
+        )
     }
 }
 
@@ -181,6 +299,7 @@ private fun TonightSheet(
     onPreview: () -> Unit,
     onOpenSettings: () -> Unit,
     onCollapse: () -> Unit,
+    inPane: Boolean = false,
 ) {
     // Null until a way to start is chosen; 0 once setup is done.
     val stepsLeft = rememberStepsLeft(settings)
@@ -220,16 +339,22 @@ private fun TonightSheet(
         else -> Triple(Icons.Rounded.Bedtime, stringResource(R.string.sheet_night_mode_at, nextAt), muted)
     }
     Column(Modifier.fillMaxWidth()) {
+        if (inPane) {
+            // What would show right now, playing; a shuffle mix takes turns.
+            NowPreview(if (nightActive) listOf(night!!) else dayPool, settings, previewContext, onPreview)
+        }
         Row(
             Modifier
                 .fillMaxWidth()
-                .clickable(onClick = onToggle)
+                .then(if (inPane) Modifier.padding(top = 4.dp) else Modifier.clickable(onClick = onToggle))
                 .padding(start = 20.dp, end = 12.dp)
                 .height(68.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            PickStack(nowSavers, nextSavers, ready, settings, previewContext)
-            Spacer(Modifier.width(14.dp))
+            if (!inPane) {
+                PickStack(nowSavers, nextSavers, ready, settings, previewContext)
+                Spacer(Modifier.width(14.dp))
+            }
             Column(Modifier.weight(1f)) {
                 Text(nowName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -246,14 +371,18 @@ private fun TonightSheet(
                 Icon(Icons.Rounded.PlayArrow, contentDescription = stringResource(R.string.action_preview))
             }
         }
-        // Keeps the gesture-bar strip under the peeking row empty.
-        Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
+        if (inPane) {
+            HorizontalDivider(Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+        } else {
+            // Keeps the gesture-bar strip under the peeking row empty.
+            Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
+        }
         // Always built: the sheet needs its full height for a swipe up to have somewhere to go.
         Column(
             Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
+                .then(if (inPane) Modifier else Modifier.navigationBarsPadding())
                 .padding(bottom = 16.dp),
         ) {
             LaunchSection(settings, viewModel)
@@ -261,6 +390,33 @@ private fun TonightSheet(
             TextButton(onClick = onOpenSettings, modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 12.dp)) {
                 Text(stringResource(R.string.sheet_all_settings))
             }
+        }
+    }
+}
+
+/** How long each screensaver of a shuffle mix plays in the pane's preview. */
+private const val NOW_PREVIEW_TURN_MS = 8_000L
+
+/** A live preview of [savers], taking turns when there's more than one. Tap for the full-screen preview. */
+@Composable
+private fun NowPreview(savers: List<Saver>, settings: AppSettings, context: SaverContext, onPreview: () -> Unit) {
+    var turn by remember(savers) { mutableIntStateOf(0) }
+    if (savers.size > 1) {
+        LaunchedEffect(savers) {
+            while (true) {
+                delay(NOW_PREVIEW_TURN_MS)
+                turn = (turn + 1) % savers.size
+            }
+        }
+    }
+    Box(
+        Modifier
+            .padding(start = 16.dp, end = 16.dp, top = 16.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(onClickLabel = stringResource(R.string.action_preview), onClick = onPreview),
+    ) {
+        Crossfade(savers[turn % savers.size], label = "now") { saver ->
+            SaverPreview(saver, settings, context, Modifier.fillMaxWidth(), corner = 20.dp)
         }
     }
 }
@@ -348,6 +504,7 @@ private fun GalleryGrid(
     stills: StillScheduler,
     bottom: Dp,
     onToggleSize: () -> Unit,
+    selectedId: String? = null,
 ) {
     val dense = settings.galleryDense
     var filter by rememberSaveable { mutableStateOf<SaverCategory?>(null) }
@@ -418,7 +575,7 @@ private fun GalleryGrid(
             }
         }
         items(savers, key = { it.id }) { saver ->
-            SaverCard(saver, settings, previewContext, dense, onClick = { onOpenSaver(saver.id) })
+            SaverCard(saver, settings, previewContext, dense, selected = saver.id == selectedId, onClick = { onOpenSaver(saver.id) })
         }
     }
 }
@@ -427,7 +584,7 @@ fun AppSettings.isInRotation(id: String): Boolean =
     if (shuffleEnabled) shuffleIds.isEmpty() || id in shuffleIds else selectedSaverId == id
 
 @Composable
-private fun SaverCard(saver: Saver, settings: AppSettings, context: SaverContext, dense: Boolean, onClick: () -> Unit) {
+private fun SaverCard(saver: Saver, settings: AppSettings, context: SaverContext, dense: Boolean, selected: Boolean, onClick: () -> Unit) {
     val active = settings.isInRotation(saver.id)
     val activeLabel = stringResource(if (settings.shuffleEnabled) R.string.state_in_shuffle else R.string.state_current)
     Card(
@@ -436,7 +593,12 @@ private fun SaverCard(saver: Saver, settings: AppSettings, context: SaverContext
         colors = CardDefaults.cardColors(
             containerColor = if (active) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer,
         ),
-        modifier = Modifier.semantics { if (active) stateDescription = activeLabel },
+        // The one open in the side pane, on wide screens.
+        border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
+        modifier = Modifier.semantics {
+            if (active) stateDescription = activeLabel
+            this.selected = selected
+        },
     ) {
         Box {
             SaverStill(saver, settings, context, Modifier.fillMaxWidth().padding(if (dense) 6.dp else 8.dp), corner = if (dense) 12.dp else 16.dp)

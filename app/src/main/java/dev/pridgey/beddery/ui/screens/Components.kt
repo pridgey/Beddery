@@ -110,3 +110,10 @@ fun RefinedBadge(modifier: Modifier = Modifier, onDark: Boolean = false) {
             .padding(horizontal = 8.dp, vertical = 2.dp),
     )
 }
+
+/** Window width, in dp, from which screens use two panes: the unfolded phone in landscape (Material's "expanded"). */
+const val WIDE_LAYOUT_DP = 840
+
+/** Whether the window is wide enough for two panes side by side. */
+@Composable
+fun isWideLayout(): Boolean = LocalConfiguration.current.screenWidthDp >= WIDE_LAYOUT_DP
