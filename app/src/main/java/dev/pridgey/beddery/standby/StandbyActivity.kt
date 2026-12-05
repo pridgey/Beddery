@@ -16,6 +16,10 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.launch
 import dev.pridgey.beddery.ScreensaverScreen
 import dev.pridgey.beddery.data.SettingsRepository
 import dev.pridgey.beddery.data.StandbyOrientation
@@ -36,6 +40,17 @@ class StandbyActivity : ComponentActivity() {
     private val isPreview by lazy { intent.getBooleanExtra(EXTRA_PREVIEW, false) }
     private var resumedAt = 0L
 
+    /** Latest settings, for the tent glow's on/off, brightness and colour. */
+    @Volatile private var latest: dev.pridgey.beddery.data.AppSettings? = null
+    private val tentGlow by lazy {
+        dev.pridgey.beddery.system.TentGlow(
+            this,
+            lifecycleScope,
+            brightness = { latest?.tentGlowBrightness ?: 0.2f },
+            color = { latest?.tentGlowColor ?: dev.pridgey.beddery.data.GlowColor.AMBER },
+        )
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setShowWhenLocked(true)
@@ -54,6 +69,17 @@ class StandbyActivity : ComponentActivity() {
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_USER
         }
         val repo = SettingsRepository.get(this)
+        if (!isPreview) {
+            // The tent glow runs while standby is on screen and the setting is on.
+            lifecycleScope.launch {
+                repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    repo.settings.collect { s ->
+                        latest = s
+                        if (s.tentGlow) tentGlow.start() else tentGlow.stop()
+                    }
+                }
+            }
+        }
 
         setContent {
             if (isPreview) {
@@ -94,6 +120,7 @@ class StandbyActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         if (isPreview) return
+        tentGlow.stop()
         StandbyState.visible = false
         StandbyState.lastHiddenAt = SystemClock.elapsedRealtime()
         // If the user turned the screen off (or something else took over), close for good so

@@ -95,12 +95,14 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import dev.pridgey.beddery.system.ShizukuShell
 import dev.pridgey.beddery.BuildConfig
 import dev.pridgey.beddery.MainViewModel
 import dev.pridgey.beddery.R
 import dev.pridgey.beddery.data.Accent
 import dev.pridgey.beddery.data.AppSettings
 import dev.pridgey.beddery.data.ClockFormat
+import dev.pridgey.beddery.data.GlowColor
 import dev.pridgey.beddery.data.StandbyOrientation
 import dev.pridgey.beddery.savers.formatTimeWithAmPm
 import dev.pridgey.beddery.standby.StandbyActivity
@@ -261,8 +263,10 @@ private fun LookSection(settings: AppSettings, viewModel: MainViewModel) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun WhileShowingSection(settings: AppSettings, viewModel: MainViewModel) {
+    val context = LocalContext.current
     SectionHeader(stringResource(R.string.section_while_showing))
     SettingsGroup {
         SwitchRow(stringResource(R.string.standby_double_tap), settings.doubleTapToExit, stringResource(R.string.standby_double_tap_desc)) { v ->
@@ -273,6 +277,44 @@ private fun WhileShowingSection(settings: AppSettings, viewModel: MainViewModel)
         }
         SwitchRow(stringResource(R.string.burn_in), settings.burnInProtection, stringResource(R.string.burn_in_desc)) { v ->
             viewModel.update { it.copy(burnInProtection = v) }
+        }
+        // Only foldables can stand as a tent.
+        val foldable = remember {
+            android.os.Build.VERSION.SDK_INT >= 30 &&
+                context.getSystemService(android.hardware.SensorManager::class.java)
+                    ?.getDefaultSensor(android.hardware.Sensor.TYPE_HINGE_ANGLE) != null
+        }
+        if (foldable) {
+            SwitchRow(stringResource(R.string.tent_glow), settings.tentGlow, stringResource(R.string.tent_glow_desc)) { v ->
+                viewModel.update { it.copy(tentGlow = v) }
+            }
+            AnimatedVisibility(settings.tentGlow) {
+                Column {
+                    ListItem(
+                        colors = itemColors,
+                        headlineContent = { Text(stringResource(R.string.tent_glow_color)) },
+                        supportingContent = {
+                            FlowRow(Modifier.padding(top = 4.dp)) {
+                                GlowColor.entries.forEach { c ->
+                                    GlowSwatch(c, c == settings.tentGlowColor) { viewModel.update { it.copy(tentGlowColor = c) } }
+                                }
+                            }
+                        },
+                    )
+                    var value by remember(settings.tentGlowBrightness) { mutableFloatStateOf(settings.tentGlowBrightness) }
+                    ListItem(
+                        colors = itemColors,
+                        headlineContent = { Text(stringResource(R.string.tent_glow_brightness, (value * 100).roundToInt())) },
+                        supportingContent = {
+                            Slider(
+                                value = value, onValueChange = { value = it }, valueRange = 0.02f..0.6f,
+                                onValueChangeFinished = { viewModel.update { it.copy(tentGlowBrightness = value) } },
+                            )
+                        },
+                    )
+                }
+            }
+            if (settings.tentGlow) ShizukuRow()
         }
         // Android decides the screensaver's orientation; Standby can choose.
         // Android 16 ignores orientation locks on tablets and unfolded foldables, so only offer it on phones.
@@ -302,6 +344,63 @@ private fun WhileShowingSection(settings: AppSettings, viewModel: MainViewModel)
     }
 }
 
+/**
+ * Whether Shizuku is ready to switch both screens on for the tent glow, and the one thing to do if not.
+ * Refreshes when Beddery comes back to the front and when Shizuku's permission prompt is answered.
+ */
+@Composable
+private fun ShizukuRow() {
+    val context = LocalContext.current
+    var tick by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    LifecycleResumeEffect(Unit) {
+        tick++
+        onPauseOrDispose { }
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        val listener = rikka.shizuku.Shizuku.OnRequestPermissionResultListener { _, _ -> tick++ }
+        runCatching { rikka.shizuku.Shizuku.addRequestPermissionResultListener(listener) }
+        onDispose { runCatching { rikka.shizuku.Shizuku.removeRequestPermissionResultListener(listener) } }
+    }
+    val status = remember(tick) { ShizukuShell.status(context) }
+    ListItem(
+        colors = itemColors,
+        headlineContent = { Text(stringResource(R.string.tent_shizuku)) },
+        supportingContent = {
+            Text(
+                stringResource(
+                    when (status) {
+                        ShizukuShell.Status.NOT_INSTALLED -> R.string.tent_shizuku_missing
+                        ShizukuShell.Status.NOT_RUNNING -> R.string.tent_shizuku_stopped
+                        ShizukuShell.Status.NEEDS_PERMISSION -> R.string.tent_shizuku_permission
+                        ShizukuShell.Status.READY -> R.string.tent_shizuku_ready
+                    },
+                ),
+            )
+        },
+        trailingContent = {
+            when (status) {
+                ShizukuShell.Status.NOT_INSTALLED -> TextButton(onClick = {
+                    runCatching {
+                        context.startActivity(
+                            android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://shizuku.rikka.app/"))
+                                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                    }
+                }) { Text(stringResource(R.string.tent_shizuku_get)) }
+                ShizukuShell.Status.NOT_RUNNING -> TextButton(onClick = {
+                    context.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")?.let {
+                        runCatching { context.startActivity(it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    }
+                }) { Text(stringResource(R.string.tent_shizuku_open)) }
+                ShizukuShell.Status.NEEDS_PERMISSION -> Button(onClick = { ShizukuShell.requestPermission() }) {
+                    Text(stringResource(R.string.tent_shizuku_allow))
+                }
+                ShizukuShell.Status.READY -> Unit
+            }
+        },
+    )
+}
+
 /** Font scale at which side-by-side controls stop fitting on a phone. */
 const val LARGE_TEXT = 1.5f
 
@@ -319,6 +418,45 @@ private fun AccentSwatch(accent: Accent, selected: Boolean, onClick: () -> Unit)
             .padding(6.dp)
             .clip(CircleShape)
             .background(Color(accent.argb))
+            .border(
+                if (selected) 3.dp else 1.dp,
+                if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant,
+                CircleShape,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (selected) Icon(Icons.Rounded.Check, null, tint = Color.Black.copy(alpha = 0.7f), modifier = Modifier.size(18.dp))
+    }
+}
+
+/** A tent glow colour, drawn as the glow itself: a radial fade from its centre to its edge. */
+@Composable
+private fun GlowSwatch(color: GlowColor, selected: Boolean, onClick: () -> Unit) {
+    val name = stringResource(
+        when (color) {
+            GlowColor.AMBER -> R.string.glow_amber
+            GlowColor.CANDLE -> R.string.glow_candle
+            GlowColor.ROSE -> R.string.glow_rose
+            GlowColor.LAVENDER -> R.string.glow_lavender
+            GlowColor.MOONLIGHT -> R.string.glow_moonlight
+            GlowColor.WHITE -> R.string.glow_white
+        },
+    )
+    Box(
+        Modifier
+            .clickable(role = Role.RadioButton, onClick = onClick)
+            .semantics {
+                contentDescription = name
+                this.selected = selected
+            }
+            .size(48.dp)
+            .padding(6.dp)
+            .clip(CircleShape)
+            .background(
+                androidx.compose.ui.graphics.Brush.radialGradient(
+                    listOf(Color(color.center), Color(color.mid), Color(color.edge)),
+                ),
+            )
             .border(
                 if (selected) 3.dp else 1.dp,
                 if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant,

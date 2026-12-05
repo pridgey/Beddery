@@ -64,6 +64,9 @@ class SettingsRepository private constructor(context: Context) {
         val standbyScreenOff = booleanPreferencesKey("standby_screen_off")
         val doubleTap = booleanPreferencesKey("double_tap_exit")
         val orientation = stringPreferencesKey("standby_orientation")
+        val tentGlow = booleanPreferencesKey("tent_glow")
+        val tentGlowBrightness = floatPreferencesKey("tent_glow_brightness")
+        val tentGlowColor = stringPreferencesKey("tent_glow_color")
         val tempUnit = stringPreferencesKey("temp_unit")
         val weatherName = stringPreferencesKey("weather_name")
         val weatherLat = doublePreferencesKey("weather_lat")
@@ -114,6 +117,9 @@ class SettingsRepository private constructor(context: Context) {
             standbyOnScreenOff = p[Keys.standbyScreenOff] ?: d.standbyOnScreenOff,
             doubleTapToExit = p[Keys.doubleTap] ?: d.doubleTapToExit,
             standbyOrientation = p[Keys.orientation].toEnum(d.standbyOrientation),
+            tentGlow = p[Keys.tentGlow] ?: d.tentGlow,
+            tentGlowBrightness = p[Keys.tentGlowBrightness] ?: d.tentGlowBrightness,
+            tentGlowColor = p[Keys.tentGlowColor].toEnum(d.tentGlowColor),
             tempUnit = p[Keys.tempUnit].toEnum(d.tempUnit),
             weatherLocation = if (lat != null && lon != null && name != null) WeatherLocation(name, lat, lon) else null,
             photoUris = p[Keys.photos]?.split('\n')?.filter { it.isNotBlank() } ?: d.photoUris,
@@ -158,6 +164,9 @@ class SettingsRepository private constructor(context: Context) {
         p[Keys.standbyScreenOff] = s.standbyOnScreenOff
         p[Keys.doubleTap] = s.doubleTapToExit
         p[Keys.orientation] = s.standbyOrientation.name
+        p[Keys.tentGlow] = s.tentGlow
+        p[Keys.tentGlowBrightness] = s.tentGlowBrightness
+        p[Keys.tentGlowColor] = s.tentGlowColor.name
         p[Keys.tempUnit] = s.tempUnit.name
         val loc = s.weatherLocation
         if (loc != null) {
