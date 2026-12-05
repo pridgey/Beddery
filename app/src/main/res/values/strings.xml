@@ -177,6 +177,9 @@
     <string name="standby_on_lock">Start when the screen turns off</string>
     <string name="standby_on_lock_desc">While charging. If you close Beddery, it waits until you unlock or re-plug before showing again.</string>
     <string name="standby_double_tap">Double-tap to close</string>
+    <string name="tent_glow">Tent glow</string>
+    <string name="tent_glow_desc">Stand your foldable as a tent (hinge on top) and the inner screen glows softly warm onto the surface below, while the screensaver shows on the cover screen.</string>
+    <string name="tent_glow_brightness">Glow brightness: %1$d%%</string>
     <string name="standby_double_tap_desc">Single taps won\'t close Beddery, so a bump in the night won\'t either. Works however Beddery starts.</string>
     <string name="standby_orientation">Orientation</string>
     <string name="orientation_auto">Auto</string>

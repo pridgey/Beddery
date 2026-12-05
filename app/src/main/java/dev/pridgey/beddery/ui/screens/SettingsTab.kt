@@ -263,6 +263,7 @@ private fun LookSection(settings: AppSettings, viewModel: MainViewModel) {
 
 @Composable
 private fun WhileShowingSection(settings: AppSettings, viewModel: MainViewModel) {
+    val context = LocalContext.current
     SectionHeader(stringResource(R.string.section_while_showing))
     SettingsGroup {
         SwitchRow(stringResource(R.string.standby_double_tap), settings.doubleTapToExit, stringResource(R.string.standby_double_tap_desc)) { v ->
@@ -273,6 +274,30 @@ private fun WhileShowingSection(settings: AppSettings, viewModel: MainViewModel)
         }
         SwitchRow(stringResource(R.string.burn_in), settings.burnInProtection, stringResource(R.string.burn_in_desc)) { v ->
             viewModel.update { it.copy(burnInProtection = v) }
+        }
+        // Only foldables can stand as a tent.
+        val foldable = remember {
+            android.os.Build.VERSION.SDK_INT >= 30 &&
+                context.getSystemService(android.hardware.SensorManager::class.java)
+                    ?.getDefaultSensor(android.hardware.Sensor.TYPE_HINGE_ANGLE) != null
+        }
+        if (foldable) {
+            SwitchRow(stringResource(R.string.tent_glow), settings.tentGlow, stringResource(R.string.tent_glow_desc)) { v ->
+                viewModel.update { it.copy(tentGlow = v) }
+            }
+            AnimatedVisibility(settings.tentGlow) {
+                var value by remember(settings.tentGlowBrightness) { mutableFloatStateOf(settings.tentGlowBrightness) }
+                ListItem(
+                    colors = itemColors,
+                    headlineContent = { Text(stringResource(R.string.tent_glow_brightness, (value * 100).roundToInt())) },
+                    supportingContent = {
+                        Slider(
+                            value = value, onValueChange = { value = it }, valueRange = 0.02f..0.6f,
+                            onValueChangeFinished = { viewModel.update { it.copy(tentGlowBrightness = value) } },
+                        )
+                    },
+                )
+            }
         }
         // Android decides the screensaver's orientation; Standby can choose.
         // Android 16 ignores orientation locks on tablets and unfolded foldables, so only offer it on phones.

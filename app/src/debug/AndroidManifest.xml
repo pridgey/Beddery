@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug builds only: lets adb open the standby screen directly, to test it without waiting for
+     the screen-off watcher (which phone makers' background freezers can hold up). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity-alias
+            android:name=".standby.DebugStandby"
+            android:exported="true"
+            android:targetActivity=".standby.StandbyActivity" />
+    </application>
+</manifest>

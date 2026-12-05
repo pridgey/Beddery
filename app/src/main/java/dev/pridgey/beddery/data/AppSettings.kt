@@ -76,6 +76,10 @@ data class AppSettings(
     val standbyOnScreenOff: Boolean = true,
     val doubleTapToExit: Boolean = false,
     val standbyOrientation: StandbyOrientation = StandbyOrientation.AUTO,
+    /** On a foldable standing as a tent, light the inner screen with a soft warm glow. */
+    val tentGlow: Boolean = true,
+    /** Brightness of the tent glow, 0..1. */
+    val tentGlowBrightness: Float = 0.2f,
     /** Seen the swipe hint in full-screen preview. */
     val previewHintSeen: Boolean = false,
 
