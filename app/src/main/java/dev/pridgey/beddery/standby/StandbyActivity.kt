@@ -40,10 +40,15 @@ class StandbyActivity : ComponentActivity() {
     private val isPreview by lazy { intent.getBooleanExtra(EXTRA_PREVIEW, false) }
     private var resumedAt = 0L
 
-    /** Latest settings, for the tent glow's on/off and brightness. */
+    /** Latest settings, for the tent glow's on/off, brightness and colour. */
     @Volatile private var latest: dev.pridgey.beddery.data.AppSettings? = null
     private val tentGlow by lazy {
-        dev.pridgey.beddery.system.TentGlow(this, lifecycleScope) { latest?.tentGlowBrightness ?: 0.2f }
+        dev.pridgey.beddery.system.TentGlow(
+            this,
+            lifecycleScope,
+            brightness = { latest?.tentGlowBrightness ?: 0.2f },
+            color = { latest?.tentGlowColor ?: dev.pridgey.beddery.data.GlowColor.AMBER },
+        )
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

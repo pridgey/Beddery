@@ -2,8 +2,9 @@ package dev.pridgey.beddery.system
 
 import android.app.Activity
 import android.app.Presentation
+import android.content.pm.ActivityInfo
 import android.content.Context
-import android.graphics.Color
+import dev.pridgey.beddery.data.GlowColor
 import android.graphics.drawable.GradientDrawable
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -18,6 +19,7 @@ import android.util.Log
 import android.view.Display
 import android.view.View
 import android.view.WindowManager
+import java.util.concurrent.Executors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -91,12 +93,24 @@ object BothScreens {
     private const val PREFS = "tent_glow"
     private const val KEY_SWITCHED = "switched"
 
+    /**
+     * Every switch runs here, one at a time and in the order asked: the reset at app start waits for
+     * Shizuku to connect, and must not land after standby has already switched both screens on.
+     */
+    private val queue = Executors.newSingleThreadExecutor { Thread(it, "BothScreens") }
+
+    /** Queues turning both screens on; [onFail] runs on the queue's thread if it couldn't. */
+    fun requestOn(context: Context, onFail: () -> Unit) = queue.execute { if (!on(context)) onFail() }
+
+    /** Queues going back to the posture the hinge says. Runs even after standby has closed. */
+    fun requestOff(context: Context) = queue.execute { off(context) }
+
     /** The posture's id in `cmd device_state print-states` output, or null if the phone has none. Pure, for tests. */
     fun postureId(printStates: String): Int? =
         Regex("""identifier=(\d+), name='$POSTURE'""").find(printStates)?.groupValues?.get(1)?.toIntOrNull()
 
-    /** Turns both screens on. Blocking; call off the main thread. */
-    fun on(context: Context): Boolean {
+    /** Turns both screens on. Blocking. */
+    private fun on(context: Context): Boolean {
         val id = ShizukuShell.run("cmd", "device_state", "print-states")?.let(::postureId) ?: return false
         if (ShizukuShell.run("cmd", "device_state", "state", id.toString()) == null) return false
         prefs(context).edit().putBoolean(KEY_SWITCHED, true).apply()
@@ -104,16 +118,20 @@ object BothScreens {
         return true
     }
 
-    /** Back to the posture the hinge says. Blocking; call off the main thread. */
-    fun off(context: Context) {
-        ShizukuShell.run("cmd", "device_state", "state", "reset")
+    /** Back to the posture the hinge says. Blocking. */
+    private fun off(context: Context) {
+        // On failure keep the flag, so the next app start tries again.
+        if (ShizukuShell.run("cmd", "device_state", "state", "reset") == null) {
+            Log.w(TAG, "couldn't put the screens back (Shizuku ${ShizukuShell.status(context)})")
+            return
+        }
         prefs(context).edit().putBoolean(KEY_SWITCHED, false).apply()
         Log.i(TAG, "both screens back to normal")
     }
 
     /** If Beddery was stopped while both screens were on, put the phone back. Call when the app starts. */
     fun resetIfLeftOn(context: Context) {
-        if (prefs(context).getBoolean(KEY_SWITCHED, false)) Thread { off(context) }.start()
+        queue.execute { if (prefs(context).getBoolean(KEY_SWITCHED, false)) off(context) }
     }
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -124,12 +142,19 @@ object BothScreens {
  * warm glow, and keeps the cover screen as the main one for the screensaver. Both screens are
  * switched on through Shizuku ([BothScreens]); without it, nothing happens.
  */
-class TentGlow(private val activity: Activity, private val scope: CoroutineScope, private val brightness: () -> Float) {
+class TentGlow(
+    private val activity: Activity,
+    private val scope: CoroutineScope,
+    private val brightness: () -> Float,
+    private val color: () -> GlowColor,
+) {
     private val app = activity.applicationContext
     private var job: Job? = null
     private var tent = false
     private var switched = false
     private var presentation: Presentation? = null
+    /** Standby's own orientation request, to give back when the glow ends; null while not locked. */
+    private var savedOrientation: Int? = null
     private val main = Handler(Looper.getMainLooper())
     private val displays = activity.getSystemService(DisplayManager::class.java)
 
@@ -164,11 +189,9 @@ class TentGlow(private val activity: Activity, private val scope: CoroutineScope
         showIfReady()
         if (switched) return
         switched = true
-        scope.launch(Dispatchers.IO) {
-            if (!BothScreens.on(app)) {
-                Log.i(TAG, "couldn't turn both screens on (Shizuku ${ShizukuShell.status(app)})")
-                withContext(Dispatchers.Main) { switched = false }
-            }
+        BothScreens.requestOn(app) {
+            Log.i(TAG, "couldn't turn both screens on (Shizuku ${ShizukuShell.status(app)})")
+            main.post { switched = false }
         }
     }
 
@@ -177,30 +200,59 @@ class TentGlow(private val activity: Activity, private val scope: CoroutineScope
         hideGlow()
         if (!switched) return
         switched = false
-        // A plain thread, so the reset still happens when standby closes and its scope goes away.
-        Thread { BothScreens.off(app) }.start()
+        BothScreens.requestOff(app)
     }
 
     /** Puts the glow on the second screen once it's on. */
     private fun showIfReady() {
         if (job == null || !tent || presentation != null) return
-        val own = activity.display?.displayId ?: Display.DEFAULT_DISPLAY
+        val own = if (Build.VERSION.SDK_INT >= 30) {
+            activity.display?.displayId ?: Display.DEFAULT_DISPLAY
+        } else {
+            @Suppress("DEPRECATION")
+            activity.windowManager.defaultDisplay.displayId
+        }
         // The second screen isn't always listed as a presentation display, so look at every display.
         val target = displays?.displays?.firstOrNull { it.displayId != own && it.state == Display.STATE_ON } ?: return
         Log.i(TAG, "glow on display ${target.displayId}")
-        presentation = GlowPresentation(activity, target, brightness()).also {
+        presentation = GlowPresentation(activity, target, brightness(), color()).also {
             runCatching { it.show() }.onFailure { e -> Log.w(TAG, "glow failed: $e"); presentation = null }
         }
+        if (presentation != null) lockCover()
+    }
+
+    /**
+     * With both screens on, the phone works out "up" as if it were unfolded flat, and in an A-frame the
+     * far half has swung past 90°, so the cover screen comes out upside down (tested on a Xiaomi fold:
+     * the system picks ROTATION_90). In a tent the hinge is always on top, which on a book-style fold is
+     * the cover screen's left edge when held upright: reverse landscape.
+     */
+    private fun lockCover() {
+        if (savedOrientation != null) return
+        savedOrientation = activity.requestedOrientation
+        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+    }
+
+    private fun unlockCover() {
+        val saved = savedOrientation ?: return
+        savedOrientation = null
+        activity.requestedOrientation = saved
     }
 
     private fun hideGlow() {
         presentation?.let { runCatching { it.dismiss() } }
         presentation = null
+        unlockCover()
     }
 }
 
-/** A soft warm light: brightest in the middle, fading to a deep amber at the edges. */
-private class GlowPresentation(context: Context, display: Display, private val level: Float) : Presentation(context, display) {
+/** A soft light: brightest in the middle, fading to a deep shade of [glow] at the edges. */
+private class GlowPresentation(
+    context: Context,
+    display: Display,
+    private val level: Float,
+    private val glow: GlowColor,
+) : Presentation(context, display) {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -209,7 +261,7 @@ private class GlowPresentation(context: Context, display: Display, private val l
             View(context).apply {
                 background = GradientDrawable().apply {
                     gradientType = GradientDrawable.RADIAL_GRADIENT
-                    colors = intArrayOf(Color.rgb(255, 176, 102), Color.rgb(255, 120, 40), Color.rgb(120, 40, 8))
+                    colors = intArrayOf(glow.center.toInt(), glow.mid.toInt(), glow.edge.toInt())
                     gradientRadius = 1400f
                 }
             },

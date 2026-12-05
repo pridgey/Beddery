@@ -40,6 +40,20 @@ object ShizukuShell {
             .onFailure { Log.w(TAG, "couldn't ask for Shizuku permission: $it") }
     }
 
+    /**
+     * Waits up to 5 s for [process] to exit, then gives up on it. Not `waitFor(timeout)`: that polls
+     * `exitValue()` expecting IllegalThreadStateException, but Shizuku's remote process throws
+     * IllegalArgumentException while still running, so a command that worked looked like a failure.
+     */
+    private fun awaitExit(process: Process) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (System.nanoTime() < deadline) {
+            if (runCatching { process.exitValue() }.isSuccess) return
+            Thread.sleep(20)
+        }
+        process.destroy()
+    }
+
     /** Runs [command] as the shell and returns its output, or null if Shizuku isn't ready or it failed. */
     fun run(vararg command: String): String? {
         if (!running() || !granted()) return null
@@ -50,7 +64,7 @@ object ShizukuShell {
             ).apply { isAccessible = true }
             val process = newProcess.invoke(null, arrayOf(*command), null, null) as Process
             val out = process.inputStream.bufferedReader().readText()
-            if (!process.waitFor(5, TimeUnit.SECONDS)) process.destroy()
+            awaitExit(process)
             out
         }.onFailure { Log.w(TAG, "${command.joinToString(" ")} failed: ${it.cause ?: it}") }.getOrNull()
     }

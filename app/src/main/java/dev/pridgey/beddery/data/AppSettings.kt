@@ -31,6 +31,16 @@ enum class Accent(val argb: Long) {
     SNOW(0xFFECEFF4),
 }
 
+/** Colours of the tent glow: its centre, its middle and its edge, as ARGB. */
+enum class GlowColor(val center: Long, val mid: Long, val edge: Long) {
+    AMBER(0xFFFFB066, 0xFFFF7828, 0xFF782808),
+    CANDLE(0xFFFF9A4D, 0xFFE8501A, 0xFF5A1404),
+    ROSE(0xFFFFA6B8, 0xFFE8587A, 0xFF5C1426),
+    LAVENDER(0xFFC9B3FF, 0xFF8A66E8, 0xFF2E1A66),
+    MOONLIGHT(0xFFB8D4FF, 0xFF5C8AE0, 0xFF142A5C),
+    WHITE(0xFFFFF4E6, 0xFFFFD9B0, 0xFF6B5340),
+}
+
 data class WeatherLocation(val name: String, val latitude: Double, val longitude: Double)
 
 data class AppSettings(
@@ -80,6 +90,8 @@ data class AppSettings(
     val tentGlow: Boolean = true,
     /** Brightness of the tent glow, 0..1. */
     val tentGlowBrightness: Float = 0.2f,
+    /** Colour of the tent glow. */
+    val tentGlowColor: GlowColor = GlowColor.AMBER,
     /** Seen the swipe hint in full-screen preview. */
     val previewHintSeen: Boolean = false,
 

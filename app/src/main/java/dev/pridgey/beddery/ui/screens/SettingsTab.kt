@@ -102,6 +102,7 @@ import dev.pridgey.beddery.R
 import dev.pridgey.beddery.data.Accent
 import dev.pridgey.beddery.data.AppSettings
 import dev.pridgey.beddery.data.ClockFormat
+import dev.pridgey.beddery.data.GlowColor
 import dev.pridgey.beddery.data.StandbyOrientation
 import dev.pridgey.beddery.savers.formatTimeWithAmPm
 import dev.pridgey.beddery.standby.StandbyActivity
@@ -262,6 +263,7 @@ private fun LookSection(settings: AppSettings, viewModel: MainViewModel) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun WhileShowingSection(settings: AppSettings, viewModel: MainViewModel) {
     val context = LocalContext.current
@@ -287,17 +289,30 @@ private fun WhileShowingSection(settings: AppSettings, viewModel: MainViewModel)
                 viewModel.update { it.copy(tentGlow = v) }
             }
             AnimatedVisibility(settings.tentGlow) {
-                var value by remember(settings.tentGlowBrightness) { mutableFloatStateOf(settings.tentGlowBrightness) }
-                ListItem(
-                    colors = itemColors,
-                    headlineContent = { Text(stringResource(R.string.tent_glow_brightness, (value * 100).roundToInt())) },
-                    supportingContent = {
-                        Slider(
-                            value = value, onValueChange = { value = it }, valueRange = 0.02f..0.6f,
-                            onValueChangeFinished = { viewModel.update { it.copy(tentGlowBrightness = value) } },
-                        )
-                    },
-                )
+                Column {
+                    ListItem(
+                        colors = itemColors,
+                        headlineContent = { Text(stringResource(R.string.tent_glow_color)) },
+                        supportingContent = {
+                            FlowRow(Modifier.padding(top = 4.dp)) {
+                                GlowColor.entries.forEach { c ->
+                                    GlowSwatch(c, c == settings.tentGlowColor) { viewModel.update { it.copy(tentGlowColor = c) } }
+                                }
+                            }
+                        },
+                    )
+                    var value by remember(settings.tentGlowBrightness) { mutableFloatStateOf(settings.tentGlowBrightness) }
+                    ListItem(
+                        colors = itemColors,
+                        headlineContent = { Text(stringResource(R.string.tent_glow_brightness, (value * 100).roundToInt())) },
+                        supportingContent = {
+                            Slider(
+                                value = value, onValueChange = { value = it }, valueRange = 0.02f..0.6f,
+                                onValueChangeFinished = { viewModel.update { it.copy(tentGlowBrightness = value) } },
+                            )
+                        },
+                    )
+                }
             }
             if (settings.tentGlow) ShizukuRow()
         }
@@ -403,6 +418,45 @@ private fun AccentSwatch(accent: Accent, selected: Boolean, onClick: () -> Unit)
             .padding(6.dp)
             .clip(CircleShape)
             .background(Color(accent.argb))
+            .border(
+                if (selected) 3.dp else 1.dp,
+                if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant,
+                CircleShape,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (selected) Icon(Icons.Rounded.Check, null, tint = Color.Black.copy(alpha = 0.7f), modifier = Modifier.size(18.dp))
+    }
+}
+
+/** A tent glow colour, drawn as the glow itself: a radial fade from its centre to its edge. */
+@Composable
+private fun GlowSwatch(color: GlowColor, selected: Boolean, onClick: () -> Unit) {
+    val name = stringResource(
+        when (color) {
+            GlowColor.AMBER -> R.string.glow_amber
+            GlowColor.CANDLE -> R.string.glow_candle
+            GlowColor.ROSE -> R.string.glow_rose
+            GlowColor.LAVENDER -> R.string.glow_lavender
+            GlowColor.MOONLIGHT -> R.string.glow_moonlight
+            GlowColor.WHITE -> R.string.glow_white
+        },
+    )
+    Box(
+        Modifier
+            .clickable(role = Role.RadioButton, onClick = onClick)
+            .semantics {
+                contentDescription = name
+                this.selected = selected
+            }
+            .size(48.dp)
+            .padding(6.dp)
+            .clip(CircleShape)
+            .background(
+                androidx.compose.ui.graphics.Brush.radialGradient(
+                    listOf(Color(color.center), Color(color.mid), Color(color.edge)),
+                ),
+            )
             .border(
                 if (selected) 3.dp else 1.dp,
                 if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant,

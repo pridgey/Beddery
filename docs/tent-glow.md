@@ -3,8 +3,8 @@
 Stand a foldable as an A-frame tent (hinge on top, cover screen facing you) and Beddery shows the
 screensaver on the cover screen while the inner screen, facing down into the tent, glows soft and warm.
 
-Branch: `tent-glow`. Not merged to `main` yet. Builds (debug and release, lint clean) and unit tests
-pass; the Shizuku route (steps 1–4 below) is written but **not yet tested on the phone** (step 5).
+Merged to `main` from `tent-glow` on 2026-12-04, after testing on the phone (step 5). Builds (debug and
+release, lint clean) and unit tests pass.
 
 ## What's proven (Xiaomi fold, HyperOS OS4.0, Android 17, 2026-12-04)
 
@@ -32,8 +32,10 @@ pass; the Shizuku route (steps 1–4 below) is written but **not yet tested on t
 
 ## Plan: switch posture through Shizuku (steps 1–4 done)
 
-The user has Shizuku 13.6 installed. Start it over USB with
-`adb shell sh /storage/emulated/0/Android/data/moe.shizuku.privileged.api/start.sh`
+The user has Shizuku 13.6 installed. Start it over USB with the starter inside its APK (the old
+`start.sh` in `Android/data` no longer exists):
+`adb shell "$(dirname $(adb shell pm path moe.shizuku.privileged.api | cut -d: -f2 | tr -d '\r'))/lib/arm64/libshizuku.so"`
+— run on the computer, it resolves the APK dir and prints `shizuku_server pid is …`
 (or Shizuku app → Wireless debugging; needed again after each reboot).
 
 1. Dependencies: `dev.rikka.shizuku:api` and `dev.rikka.shizuku:provider` (13.1.5) in
@@ -54,9 +56,7 @@ The user has Shizuku 13.6 installed. Start it over USB with
    - Remove the androidx.window dependency once the Jetpack route is gone.
    - Remove the noisy debug logging in `showIfReady()` and `onDisplayChanged`.
    - Done: `BothScreens` records that it switched (prefs `tent_glow/switched`) and `BedderyApp`
-     resets on start if Beddery was killed mid-glow. Still to check on the phone: does an override
-     survive opening the phone flat while Beddery keeps running? (Beddery resets when the tent ends,
-     so it should only matter if the sensors stop.)
+     resets on start if Beddery was killed mid-glow (an override survives Beddery being killed).
 4. Settings (`ui/screens/SettingsTab.kt`, While showing): under Tent glow, a Shizuku status row:
    install link / "start Shizuku" hint / Allow button (calls `requestPermission`) / "Ready".
    Strings for each. Glow on/off + brightness (0.02–0.6, default 0.2) are already there.
@@ -69,12 +69,28 @@ The user has Shizuku 13.6 installed. Start it over USB with
    `appops set dev.pridgey.beddery 10021 ignore` and restore `allow` afterwards. Logs: tag `BedderyTent`.
    Shizuku must be running and Beddery (debug) allowed in it: Settings → While showing → Tent glow →
    Shizuku → Allow.
+   **Result (2026-12-04):** tent detected ~1.5 s after settling, posture 6 set through Shizuku, glow on
+   display 1 ~250 ms later, screensaver stays on the cover. A posture override **survives Beddery being
+   killed** (reinstall mid-glow left posture 6), so the reset at app start is needed. That reset used to
+   race the new switch and could undo it; all switches now go through one queue in `BothScreens`.
+   Opening the phone flat mid-glow ends the glow and the screensaver moves to the inner screen.
+   **Cover upside down in posture 6:** with both screens on, the system works out rotation as if the
+   phone were unfolded, picks ROTATION_90, and the cover shows upside down. While the glow shows,
+   `TentGlow` locks standby to reverse landscape (hinge on top = the cover's left edge, which has the
+   small-radius corners on this phone) and gives the orientation back when the glow ends.
+   **Shizuku `waitFor(timeout)`:** Shizuku's remote process throws IllegalArgumentException from
+   `exitValue()` while running, which the JDK's timed `waitFor` doesn't catch, so a command that had
+   worked was reported as failed (and the phone could be left in posture 6). `ShizukuShell` polls
+   `exitValue()` itself; `BothScreens.off` keeps its flag when the reset fails.
+   If the debug build on the phone was signed elsewhere, install fails with
+   `INSTALL_FAILED_UPDATE_INCOMPATIBLE`: uninstall it first. HyperOS asks to approve each USB install.
 6. Release builds keep Shizuku's private `newProcess` via `proguard-rules.pro` (checked in the dex).
-7. Then merge to `main` for a release.
+7. Merged to `main` (2026-12-04). Next: a release.
 
 ## Done in this branch
 
 - `TentPosture` + `tentFlow()` (sensors, 1.5 s debounce), `TentGlow` controller, `GlowPresentation`.
-- Settings `tentGlow` (default on) and `tentGlowBrightness` (default 0.2) with UI rows, shown only on
-  phones with a hinge sensor.
+- Settings `tentGlow` (default on), `tentGlowBrightness` (default 0.2) and `tentGlowColor` (`GlowColor`:
+  amber (default), candle, rose, lavender, moonlight, soft white; swatches drawn as the gradient) with
+  UI rows, shown only on phones with a hinge sensor. Colour and brightness apply when the glow starts.
 - `StandbyActivity` starts the glow while started and stops it in `onStop`.

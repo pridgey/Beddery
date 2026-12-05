@@ -178,7 +178,14 @@
     <string name="standby_on_lock_desc">While charging. If you close Beddery, it waits until you unlock or re-plug before showing again.</string>
     <string name="standby_double_tap">Double-tap to close</string>
     <string name="tent_glow">Tent glow</string>
-    <string name="tent_glow_desc">Stand your foldable as a tent (hinge on top) and the inner screen glows softly warm onto the surface below, while the screensaver shows on the cover screen. Needs Shizuku.</string>
+    <string name="tent_glow_desc">Stand your foldable as a tent (hinge on top) and the inner screen casts a soft glow onto the surface below, while the screensaver shows on the cover screen. Needs Shizuku.</string>
+    <string name="tent_glow_color">Glow colour</string>
+    <string name="glow_amber">Amber</string>
+    <string name="glow_candle">Candle</string>
+    <string name="glow_rose">Rose</string>
+    <string name="glow_lavender">Lavender</string>
+    <string name="glow_moonlight">Moonlight</string>
+    <string name="glow_white">Soft white</string>
     <string name="tent_glow_brightness">Glow brightness: %1$d%%</string>
     <string name="tent_shizuku">Shizuku</string>
     <string name="tent_shizuku_missing">Phones don\'t let apps turn both screens on themselves. The free Shizuku app can, and Beddery uses it for this alone.</string>
