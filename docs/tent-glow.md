@@ -3,8 +3,8 @@
 Stand a foldable as an A-frame tent (hinge on top, cover screen facing you) and Beddery shows the
 screensaver on the cover screen while the inner screen, facing down into the tent, glows soft and warm.
 
-Branch: `tent-glow`. Not built or released from `main` yet. **The branch doesn't compile as-is:**
-`ShizukuShell.kt` needs the Shizuku dependency (step 1 below).
+Branch: `tent-glow`. Not merged to `main` yet. Builds (debug and release, lint clean) and unit tests
+pass; the Shizuku route (steps 1–4 below) is written but **not yet tested on the phone** (step 5).
 
 ## What's proven (Xiaomi fold, HyperOS OS4.0, Android 17, 2026-12-04)
 
@@ -30,7 +30,7 @@ Branch: `tent-glow`. Not built or released from `main` yet. **The branch doesn't
 - `DisplayManager.getDisplays(DISPLAY_CATEGORY_PRESENTATION)` returns nothing; pick the display from
   `getDisplays()` (any display that isn't ours and is `STATE_ON`). Already done in `showIfReady()`.
 
-## Plan: switch posture through Shizuku
+## Plan: switch posture through Shizuku (steps 1–4 done)
 
 The user has Shizuku 13.6 installed. Start it over USB with
 `adb shell sh /storage/emulated/0/Android/data/moe.shizuku.privileged.api/start.sh`
@@ -53,8 +53,10 @@ The user has Shizuku 13.6 installed. Start it over USB with
    - On exit (tent ends, standby stops): `cmd device_state state reset` if we set it.
    - Remove the androidx.window dependency once the Jetpack route is gone.
    - Remove the noisy debug logging in `showIfReady()` and `onDisplayChanged`.
-   - Check: does an override survive opening the phone flat? If it does and Beddery was killed,
-     the user is left with the wrong screens; consider resetting from `BedderyApp` start too.
+   - Done: `BothScreens` records that it switched (prefs `tent_glow/switched`) and `BedderyApp`
+     resets on start if Beddery was killed mid-glow. Still to check on the phone: does an override
+     survive opening the phone flat while Beddery keeps running? (Beddery resets when the tent ends,
+     so it should only matter if the sensors stop.)
 4. Settings (`ui/screens/SettingsTab.kt`, While showing): under Tent glow, a Shizuku status row:
    install link / "start Shizuku" hint / Allow button (calls `requestPermission`) / "Ready".
    Strings for each. Glow on/off + brightness (0.02–0.6, default 0.2) are already there.
@@ -65,7 +67,10 @@ The user has Shizuku 13.6 installed. Start it over USB with
    directly with the debug-only alias: `adb shell am start -n dev.pridgey.beddery.debug/dev.pridgey.beddery.standby.DebugStandby`
    (`app/src/debug/AndroidManifest.xml`). While testing, pause the real Beddery with
    `appops set dev.pridgey.beddery 10021 ignore` and restore `allow` afterwards. Logs: tag `BedderyTent`.
-6. Then merge to `main` for a release.
+   Shizuku must be running and Beddery (debug) allowed in it: Settings → While showing → Tent glow →
+   Shizuku → Allow.
+6. Release builds keep Shizuku's private `newProcess` via `proguard-rules.pro` (checked in the dex).
+7. Then merge to `main` for a release.
 
 ## Done in this branch
 

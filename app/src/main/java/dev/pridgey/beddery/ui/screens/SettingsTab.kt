@@ -95,6 +95,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import dev.pridgey.beddery.system.ShizukuShell
 import dev.pridgey.beddery.BuildConfig
 import dev.pridgey.beddery.MainViewModel
 import dev.pridgey.beddery.R
@@ -298,6 +299,7 @@ private fun WhileShowingSection(settings: AppSettings, viewModel: MainViewModel)
                     },
                 )
             }
+            if (settings.tentGlow) ShizukuRow()
         }
         // Android decides the screensaver's orientation; Standby can choose.
         // Android 16 ignores orientation locks on tablets and unfolded foldables, so only offer it on phones.
@@ -325,6 +327,63 @@ private fun WhileShowingSection(settings: AppSettings, viewModel: MainViewModel)
             )
         }
     }
+}
+
+/**
+ * Whether Shizuku is ready to switch both screens on for the tent glow, and the one thing to do if not.
+ * Refreshes when Beddery comes back to the front and when Shizuku's permission prompt is answered.
+ */
+@Composable
+private fun ShizukuRow() {
+    val context = LocalContext.current
+    var tick by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    LifecycleResumeEffect(Unit) {
+        tick++
+        onPauseOrDispose { }
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        val listener = rikka.shizuku.Shizuku.OnRequestPermissionResultListener { _, _ -> tick++ }
+        runCatching { rikka.shizuku.Shizuku.addRequestPermissionResultListener(listener) }
+        onDispose { runCatching { rikka.shizuku.Shizuku.removeRequestPermissionResultListener(listener) } }
+    }
+    val status = remember(tick) { ShizukuShell.status(context) }
+    ListItem(
+        colors = itemColors,
+        headlineContent = { Text(stringResource(R.string.tent_shizuku)) },
+        supportingContent = {
+            Text(
+                stringResource(
+                    when (status) {
+                        ShizukuShell.Status.NOT_INSTALLED -> R.string.tent_shizuku_missing
+                        ShizukuShell.Status.NOT_RUNNING -> R.string.tent_shizuku_stopped
+                        ShizukuShell.Status.NEEDS_PERMISSION -> R.string.tent_shizuku_permission
+                        ShizukuShell.Status.READY -> R.string.tent_shizuku_ready
+                    },
+                ),
+            )
+        },
+        trailingContent = {
+            when (status) {
+                ShizukuShell.Status.NOT_INSTALLED -> TextButton(onClick = {
+                    runCatching {
+                        context.startActivity(
+                            android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://shizuku.rikka.app/"))
+                                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                    }
+                }) { Text(stringResource(R.string.tent_shizuku_get)) }
+                ShizukuShell.Status.NOT_RUNNING -> TextButton(onClick = {
+                    context.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")?.let {
+                        runCatching { context.startActivity(it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    }
+                }) { Text(stringResource(R.string.tent_shizuku_open)) }
+                ShizukuShell.Status.NEEDS_PERMISSION -> Button(onClick = { ShizukuShell.requestPermission() }) {
+                    Text(stringResource(R.string.tent_shizuku_allow))
+                }
+                ShizukuShell.Status.READY -> Unit
+            }
+        },
+    )
 }
 
 /** Font scale at which side-by-side controls stop fitting on a phone. */

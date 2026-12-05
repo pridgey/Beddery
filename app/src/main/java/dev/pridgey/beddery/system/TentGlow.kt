@@ -19,6 +19,8 @@ import android.view.Display
 import android.view.View
 import android.view.WindowManager
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.awaitClose
@@ -27,8 +29,6 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
-import java.lang.reflect.Proxy
-import java.util.concurrent.Executor
 import kotlin.math.abs
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -82,26 +82,60 @@ fun tentFlow(context: Context): Flow<Boolean> = callbackFlow {
 }.distinctUntilChanged().debounce(1_500)
 
 /**
+ * Switches a foldable between its normal posture and the one with both screens on, with the cover
+ * screen leading (Xiaomi calls it "opened reverse presentation"). Android has no way for an ordinary
+ * app to ask for that, so this goes through Shizuku.
+ */
+object BothScreens {
+    private const val POSTURE = "OPENED_REVERSE_PRESENTATION"
+    private const val PREFS = "tent_glow"
+    private const val KEY_SWITCHED = "switched"
+
+    /** The posture's id in `cmd device_state print-states` output, or null if the phone has none. Pure, for tests. */
+    fun postureId(printStates: String): Int? =
+        Regex("""identifier=(\d+), name='$POSTURE'""").find(printStates)?.groupValues?.get(1)?.toIntOrNull()
+
+    /** Turns both screens on. Blocking; call off the main thread. */
+    fun on(context: Context): Boolean {
+        val id = ShizukuShell.run("cmd", "device_state", "print-states")?.let(::postureId) ?: return false
+        if (ShizukuShell.run("cmd", "device_state", "state", id.toString()) == null) return false
+        prefs(context).edit().putBoolean(KEY_SWITCHED, true).apply()
+        Log.i(TAG, "both screens on (posture $id)")
+        return true
+    }
+
+    /** Back to the posture the hinge says. Blocking; call off the main thread. */
+    fun off(context: Context) {
+        ShizukuShell.run("cmd", "device_state", "state", "reset")
+        prefs(context).edit().putBoolean(KEY_SWITCHED, false).apply()
+        Log.i(TAG, "both screens back to normal")
+    }
+
+    /** If Beddery was stopped while both screens were on, put the phone back. Call when the app starts. */
+    fun resetIfLeftOn(context: Context) {
+        if (prefs(context).getBoolean(KEY_SWITCHED, false)) Thread { off(context) }.start()
+    }
+
+    private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+}
+
+/**
  * While the phone stands as a tent, lights the inner screen (facing down into the tent) with a soft
- * warm glow, and keeps the cover screen as the main one for the screensaver.
- *
- * That needs both screens on at once. Phones describe that as a posture of their own (on the Xiaomi
- * fold, "opened reverse presentation"); Android has no public way to ask for one, so this tries the
- * framework's posture request and falls back gracefully when it isn't allowed.
+ * warm glow, and keeps the cover screen as the main one for the screensaver. Both screens are
+ * switched on through Shizuku ([BothScreens]); without it, nothing happens.
  */
 class TentGlow(private val activity: Activity, private val scope: CoroutineScope, private val brightness: () -> Float) {
+    private val app = activity.applicationContext
     private var job: Job? = null
-    private var request: Any? = null
+    private var tent = false
+    private var switched = false
     private var presentation: Presentation? = null
     private val main = Handler(Looper.getMainLooper())
     private val displays = activity.getSystemService(DisplayManager::class.java)
 
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) = showIfReady()
-        override fun onDisplayChanged(displayId: Int) {
-            Log.i(TAG, "display $displayId changed")
-            showIfReady()
-        }
+        override fun onDisplayChanged(displayId: Int) = showIfReady()
         override fun onDisplayRemoved(displayId: Int) {
             if (presentation?.display?.displayId == displayId) hideGlow()
         }
@@ -125,122 +159,34 @@ class TentGlow(private val activity: Activity, private val scope: CoroutineScope
         exit()
     }
 
-    /** Standing as a tent right now. */
-    private var tent = false
-
     private fun enter() {
         tent = true
-        if (request == null) request = requestBothScreens()
-        if (request == null && session == null) presentViaWindowArea()
         showIfReady()
-    }
-
-    private var session: Any? = null
-    private var areaJob: Job? = null
-
-    /**
-     * The supported way for an app to use a foldable's second screen: Jetpack WindowManager hands the
-     * request to the phone maker's own library, which may switch on both screens for us.
-     */
-    @OptIn(androidx.window.core.ExperimentalWindowApi::class)
-    private fun presentViaWindowArea() {
-        if (areaJob != null) return
-        val controller = runCatching { androidx.window.area.WindowAreaController.getOrCreate() }
-            .onFailure { Log.w(TAG, "no window areas: $it") }.getOrNull() ?: return
-        areaJob = scope.launch {
-            controller.windowAreaInfos.collect { infos ->
-                Log.i(TAG, "window areas: ${infos.size}")
-                infos.forEach { info ->
-                    val present = info.getCapability(androidx.window.area.WindowAreaCapability.Operation.OPERATION_PRESENT_ON_AREA)
-                    val transfer = info.getCapability(androidx.window.area.WindowAreaCapability.Operation.OPERATION_TRANSFER_ACTIVITY_TO_AREA)
-                    Log.i(TAG, "area type=${info.type} metrics=${info.metrics.bounds} present=${present?.status} transfer=${transfer?.status}")
-                }
-                val area = infos.firstOrNull {
-                    it.getCapability(androidx.window.area.WindowAreaCapability.Operation.OPERATION_PRESENT_ON_AREA)?.status ==
-                        androidx.window.area.WindowAreaCapability.Status.WINDOW_AREA_STATUS_AVAILABLE
-                } ?: return@collect
-                if (session != null) return@collect
-                session = Unit
-                controller.presentContentOnWindowArea(
-                    area.token, activity, { main.post(it) },
-                    object : androidx.window.area.WindowAreaPresentationSessionCallback {
-                        override fun onSessionStarted(s: androidx.window.area.WindowAreaSessionPresenter) {
-                            Log.i(TAG, "present session started on ${s.context.display?.displayId}")
-                            session = s
-                            s.setContentView(glowView(s.context))
-                        }
-                        override fun onSessionEnded(t: Throwable?) {
-                            Log.i(TAG, "present session ended: $t")
-                            session = null
-                        }
-                        override fun onContainerVisibilityChanged(isVisible: Boolean) {
-                            Log.i(TAG, "present container visible=$isVisible")
-                        }
-                    },
-                )
+        if (switched) return
+        switched = true
+        scope.launch(Dispatchers.IO) {
+            if (!BothScreens.on(app)) {
+                Log.i(TAG, "couldn't turn both screens on (Shizuku ${ShizukuShell.status(app)})")
+                withContext(Dispatchers.Main) { switched = false }
             }
         }
     }
 
-    @OptIn(androidx.window.core.ExperimentalWindowApi::class)
-    private fun endWindowArea() {
-        (session as? androidx.window.area.WindowAreaSessionPresenter)?.let { runCatching { it.close() } }
-        session = null
-        areaJob?.cancel()
-        areaJob = null
-    }
-
     private fun exit() {
         tent = false
-        endWindowArea()
         hideGlow()
-        request?.let { cancelRequest() }
-        request = null
+        if (!switched) return
+        switched = false
+        // A plain thread, so the reset still happens when standby closes and its scope goes away.
+        Thread { BothScreens.off(app) }.start()
     }
 
-    /** The posture with the cover screen leading and the inner one on as a second screen. */
-    private fun requestBothScreens(): Any? = runCatching {
-        val dsm = activity.getSystemService("device_state") ?: error("no device_state service")
-        val cls = dsm.javaClass
-        val states = cls.getMethod("getSupportedDeviceStates").invoke(dsm) as List<*>
-        val target = states.firstOrNull { s ->
-            val name = s!!.javaClass.getMethod("getName").invoke(s) as String
-            name == "OPENED_REVERSE_PRESENTATION" || name.contains("REAR_DISPLAY_OUTER_DEFAULT")
-        } ?: error("no both-screens posture among ${states.map { it.toString() }}")
-        val id = target.javaClass.getMethod("getIdentifier").invoke(target) as Int
-        val reqCls = Class.forName("android.hardware.devicestate.DeviceStateRequest")
-        val builder = reqCls.getMethod("newBuilder", Int::class.javaPrimitiveType).invoke(null, id)
-        val req = builder.javaClass.getMethod("build").invoke(builder)
-        val cbCls = Class.forName("android.hardware.devicestate.DeviceStateRequest\$Callback")
-        val cb = Proxy.newProxyInstance(cbCls.classLoader, arrayOf(cbCls)) { _, m, args ->
-            Log.i(TAG, "posture request ${m.name}")
-            if (m.name == "onRequestActivated") main.post { showIfReady() }
-            if (m.name == "onRequestCanceled") main.post { hideGlow() }
-            null
-        }
-        cls.getMethod("requestState", reqCls, Executor::class.java, cbCls)
-            .invoke(dsm, req, Executor { main.post(it) }, cb)
-        Log.i(TAG, "asked for posture $id")
-        req
-    }.onFailure { Log.w(TAG, "can't ask for both screens: ${it.cause ?: it}") }.getOrNull()
-
-    private fun cancelRequest() = runCatching {
-        val dsm = activity.getSystemService("device_state") ?: return@runCatching
-        dsm.javaClass.getMethod("cancelStateRequest").invoke(dsm)
-    }.onFailure { Log.w(TAG, "cancel failed: ${it.cause ?: it}") }
-
-    /** Puts the glow on the second screen once it's there. */
+    /** Puts the glow on the second screen once it's on. */
     private fun showIfReady() {
-        // Whoever switched the second screen on, glow on it while the phone stands as a tent.
         if (job == null || !tent || presentation != null) return
         val own = activity.display?.displayId ?: Display.DEFAULT_DISPLAY
-        Log.i(TAG, "own display $own; presentation: " +
-            displays?.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)?.joinToString { "${it.displayId}/state${it.state}" } +
-            "; all: " + displays?.displays?.joinToString { "${it.displayId}/state${it.state}/flags${it.flags}" } +
-            "; byId(1): " + displays?.getDisplay(1)?.let { "${it.displayId}/state${it.state}/flags${it.flags}" })
-        // A foldable's second screen may not be listed as a presentation display, so look at every display.
-        val target = (displays?.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION).orEmpty().toList() + displays?.displays.orEmpty())
-            .firstOrNull { it.displayId != own && it.state == Display.STATE_ON } ?: return
+        // The second screen isn't always listed as a presentation display, so look at every display.
+        val target = displays?.displays?.firstOrNull { it.displayId != own && it.state == Display.STATE_ON } ?: return
         Log.i(TAG, "glow on display ${target.displayId}")
         presentation = GlowPresentation(activity, target, brightness()).also {
             runCatching { it.show() }.onFailure { e -> Log.w(TAG, "glow failed: $e"); presentation = null }
@@ -259,15 +205,14 @@ private class GlowPresentation(context: Context, display: Display, private val l
         super.onCreate(savedInstanceState)
         window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window?.attributes = window?.attributes?.apply { screenBrightness = level.coerceIn(0.01f, 1f) }
-        setContentView(glowView(context))
-    }
-}
-
-/** A soft warm light: brightest in the middle, fading to a deep amber at the edges. */
-private fun glowView(context: Context) = View(context).apply {
-    background = GradientDrawable().apply {
-        gradientType = GradientDrawable.RADIAL_GRADIENT
-        colors = intArrayOf(Color.rgb(255, 176, 102), Color.rgb(255, 120, 40), Color.rgb(120, 40, 8))
-        gradientRadius = 1400f
+        setContentView(
+            View(context).apply {
+                background = GradientDrawable().apply {
+                    gradientType = GradientDrawable.RADIAL_GRADIENT
+                    colors = intArrayOf(Color.rgb(255, 176, 102), Color.rgb(255, 120, 40), Color.rgb(120, 40, 8))
+                    gradientRadius = 1400f
+                }
+            },
+        )
     }
 }

@@ -35,3 +35,28 @@ class TentPostureTest {
         assertFalse(TentPosture.isTent(54f, 0f, -3f, -1.5f))
     }
 }
+
+class BothScreensTest {
+    // `cmd device_state print-states` on a Xiaomi fold (HyperOS OS4.0).
+    private val xiaomi = """
+        Supported states: [
+          DeviceState{identifier=0, name='CLOSED', app_accessible=true, cancel_when_requester_not_on_top=false},
+          DeviceState{identifier=1, name='TENT', app_accessible=true, cancel_when_requester_not_on_top=false},
+          DeviceState{identifier=2, name='HALF_OPENED', app_accessible=true, cancel_when_requester_not_on_top=false},
+          DeviceState{identifier=3, name='OPENED', app_accessible=true, cancel_when_requester_not_on_top=false},
+          DeviceState{identifier=4, name='OPENED_REVERSE', app_accessible=true, cancel_when_requester_not_on_top=false},
+          DeviceState{identifier=5, name='OPENED_PRESENTATION', app_accessible=true, cancel_when_requester_not_on_top=false},
+          DeviceState{identifier=6, name='OPENED_REVERSE_PRESENTATION', app_accessible=true, cancel_when_requester_not_on_top=false},
+        ]
+    """.trimIndent()
+
+    @Test
+    fun findsTheBothScreensPosture() {
+        org.junit.Assert.assertEquals(6, dev.pridgey.beddery.system.BothScreens.postureId(xiaomi))
+    }
+
+    @Test
+    fun phonesWithoutItGetNull() {
+        org.junit.Assert.assertNull(dev.pridgey.beddery.system.BothScreens.postureId("Supported states: [DeviceState{identifier=0, name='CLOSED'}]"))
+    }
+}
